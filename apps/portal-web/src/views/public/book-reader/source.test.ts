@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   fetchMangaCopyComicChapter,
+  fetchWmanhuaComicChapter,
   resolveBookReaderSource,
   resolveMangaCopyChapterIdentity
 } from './source'
@@ -9,6 +10,46 @@ import type { PublicBookChapterItemResponse, PublicBookDetailResponse } from '@/
 
 afterEach(() => {
   vi.unstubAllGlobals()
+})
+
+describe('book reader WManhua source', () => {
+  it.each([
+    { title: '第01话', folder: '', directory: '%E7%AC%AC01%E8%AF%9D', extension: '.webp' },
+    { title: '第120话', folder: 'chapter-id', directory: 'chapter-id', extension: '.jpg' }
+  ])('reads numbered pages from the source directory for $title', async (sample) => {
+    const html = `
+      <h1>${sample.title}</h1>
+      <div id="comicPages"><img data-src="/resource/image/loading.svg"></div>
+      <script>
+        var totalPages = parseInt('2');
+        var imgBaseUrl = 'https://cdn.example.test/mh/book/' + ('${sample.folder}' || '${sample.title}') + '/';
+        img.setAttribute('data-src', imgBaseUrl + i + '${sample.extension}');
+      </script>
+    `
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(html)))
+
+    const chapter = await fetchWmanhuaComicChapter('/proxy/wmanhua/chapter/2667-560281.html')
+
+    expect(chapter).toEqual({
+      title: sample.title,
+      paragraphs: [],
+      items: [1, 2].map((page) => ({
+        type: 'image',
+        loading: 'lazy',
+        alt: `${sample.title} 第 ${page} 页`,
+        src: `https://cdn.example.test/mh/book/${sample.directory}/${page}${sample.extension}`
+      }))
+    })
+  })
+
+  it('rejects a chapter that only contains a loading placeholder', async () => {
+    const html = '<div id="comicPages"><img data-src="/resource/image/loading.svg"></div>'
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(html)))
+
+    await expect(
+      fetchWmanhuaComicChapter('/proxy/wmanhua/chapter/2667-560281.html')
+    ).rejects.toThrow('WManhua chapter content is empty')
+  })
 })
 
 describe('book reader MangaCopy source', () => {

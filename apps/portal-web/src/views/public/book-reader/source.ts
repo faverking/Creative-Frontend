@@ -313,11 +313,17 @@ export function extractWenku8NovelChapterContent(
 export function extractWmanhuaComicChapterContent(html: string): BookReaderChapterContent {
   const document = new DOMParser().parseFromString(html, 'text/html')
   const title = extractWmanhuaDocumentTitle(document)
-  const imageBase = extractWmanhuaImageBase(html)
-  const pageCount = extractWmanhuaPageCount(html)
-  const extension = extractWmanhuaImageExtension(html)
+  const chapterScript =
+    Array.from(document.scripts).find((script) => /\bimgBaseUrl\s*=/.test(script.text))?.text ?? ''
+  const imageBase = extractWmanhuaImageBase(chapterScript)
+  const pageCount = Number(
+    chapterScript.match(/\btotalPages\s*=\s*parseInt\(\s*(["'])(\d+)\1\s*(?:,\s*10\s*)?\)/)?.[2]
+  )
+  const extension = chapterScript.match(
+    /["']data-src["']\s*,\s*imgBaseUrl\s*\+\s*i\s*\+\s*(["'])(\.[a-z0-9]+)\1/i
+  )?.[2]
 
-  if (!imageBase || pageCount <= 0) {
+  if (!imageBase || !Number.isSafeInteger(pageCount) || pageCount <= 0 || !extension) {
     return {
       items: [],
       paragraphs: [],
@@ -457,34 +463,22 @@ function extractWmanhuaDocumentTitle(document: Document): string {
   return normalizeWenku8Line(title.replace(/[-_].*$/, ''))
 }
 
-function extractWmanhuaImageBase(html: string): string {
-  const rawBase = html.match(/\bvar\s+pasd\s*=\s*(["'])(.*?)\1/i)?.[2]?.trim() ?? ''
-  if (!rawBase) {
+function extractWmanhuaImageBase(script: string): string {
+  // WManhua joins the book URL, the folder ID or chapter name, and a trailing slash.
+  const parts = script.match(
+    /\bimgBaseUrl\s*=\s*["'](?<bookBase>[^"']+)["']\s*\+\s*\(\s*["'](?<folder>[^"']*)["']\s*\|\|\s*["'](?<chapterName>.*?)["']\s*\)\s*\+\s*["']\/["']/
+  )?.groups
+  const directory = parts?.folder || parts?.chapterName
+  if (!parts || !directory) {
     return ''
   }
 
   try {
-    const url = new URL(rawBase)
-    if (!/^https?:$/.test(url.protocol)) {
-      return ''
-    }
-
-    return url.toString().endsWith('/') ? url.toString() : `${url.toString()}/`
+    const url = new URL(`${parts.bookBase}${directory.replace(/\\(['"\\/])/g, '$1')}/`)
+    return /^https?:$/.test(url.protocol) ? url.href : ''
   } catch {
     return ''
   }
-}
-
-function extractWmanhuaPageCount(html: string): number {
-  const evalValue = html.match(/\bvar\s+num\s*=\s*eval\(\s*(["'])(\d+)\1\s*\)/i)?.[2]
-  const directValue = html.match(/\bvar\s+num\s*=\s*(\d+)/i)?.[1]
-  const pageCount = Number(evalValue ?? directValue ?? 0)
-
-  return Number.isFinite(pageCount) ? Math.max(0, Math.floor(pageCount)) : 0
-}
-
-function extractWmanhuaImageExtension(html: string): string {
-  return html.match(/pasd\s*\+\s*i\s*\+\s*(["'])(\.[a-z0-9]+)\1/i)?.[2] ?? '.webp'
 }
 
 function extractWenku8ContentItems(
